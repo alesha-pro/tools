@@ -56,6 +56,17 @@ if ! command -v "$COLAB_BIN" >/dev/null 2>&1 && [ ! -x "$COLAB_BIN" ]; then
   exit 1
 fi
 
+# Check the local port before spending time on GPU allocation and the remote build. A live background tunnel of our own for this session/port is fine: tunnel.sh --bg reuses it.
+own_tunnel_pid="$(cat "/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.pid" 2>/dev/null || true)"
+if command -v lsof >/dev/null 2>&1 && ! { [ -n "$own_tunnel_pid" ] && kill -0 "$own_tunnel_pid" 2>/dev/null; }; then
+  port_holder="$(lsof -nP -iTCP:"$LOCAL_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+  if [ -n "$port_holder" ]; then
+    echo "[start] Error: 127.0.0.1:${LOCAL_PORT} is already in use by PID ${port_holder} ($(ps -o command= -p "$port_holder" 2>/dev/null | cut -c1-120))." >&2
+    echo "[start] Free the port, or pick another one: ./start.sh --port <port>" >&2
+    exit 1
+  fi
+fi
+
 case "$TIER" in
   2.51)
     HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-2.51bpw-h6-exl3"

@@ -260,6 +260,18 @@ print_ready_summary() {
   printf '%s────────────────────────────────────────────────────────────────────────%s\n\n' "$C_DIM" "$C_RESET"
 }
 
+# Fail fast when another process already listens on LOCAL_PORT: ssh would exit with "Address already in use" on every attempt and the reconnect loop would spin forever.
+ensure_port_free() {
+  command -v lsof >/dev/null 2>&1 || return 0
+  local holder
+  holder="$(lsof -nP -iTCP:"$LOCAL_PORT" -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+  [ -z "$holder" ] && return 0
+  printf '%s[tunnel]%s Error: 127.0.0.1:%s is already in use by PID %s (%s).\n' \
+    "$C_YELLOW" "$C_RESET" "$LOCAL_PORT" "$holder" "$(ps -o command= -p "$holder" 2>/dev/null | cut -c1-120)" >&2
+  printf '  Free the port, or use another one: %s/tunnel.sh %s <port>\n' "$SCRIPT_DIR" "$SESSION" >&2
+  exit 1
+}
+
 SSH_PID=""
 cleanup() {
   clear_line
@@ -333,6 +345,7 @@ if [ "$MODE" = "--bg" ]; then
     rm -f "$PIDFILE"
   fi
 
+  ensure_port_free
   TUNNEL_QUIET_SUMMARY=1 nohup "${SCRIPT_DIR}/tunnel.sh" "$SESSION" "$LOCAL_PORT" fg > "$LOGFILE" 2>&1 < /dev/null &
   bg_pid=$!
   echo "$bg_pid" > "$PIDFILE"
@@ -353,5 +366,6 @@ if [ "$MODE" = "--bg" ]; then
     "$C_YELLOW" "$C_RESET" "$bg_pid"
   printf '  Check log: %s\n' "$LOGFILE"
 else
+  ensure_port_free
   run_loop
 fi
