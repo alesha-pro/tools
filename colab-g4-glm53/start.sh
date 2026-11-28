@@ -244,6 +244,14 @@ session_rc=0
 session_check="$("$COLAB_BIN" status -s "$SESSION" 2>&1)" || session_rc=$?
 if [ "$session_rc" -ne 0 ] || grep -qiE "not found|no active sessions|does not exist" <<<"$session_check"; then
   create_g4_session
+elif ! grep -qE "Hardware:[[:space:]]*G4([[:space:]]|\||$)" <<<"$session_check"; then
+  # Reusing a same-named session that is not G4 (e.g. one created by a bare `colab new -s <name>`) would build CUDA on a CPU/other VM and fail with "Could not find nvcc". Refuse instead of stopping it, since it may be in use elsewhere.
+  existing_hw="$(sed -nE 's/.*Hardware:[[:space:]]*([^|[:space:]]+).*/\1/p' <<<"$session_check" | head -1)"
+  printf '\n  %s✗%s Session %s%s%s already exists but runs on %s%s%s, not G4.\n' \
+    "$C_YELLOW" "$C_RESET" "$C_BOLD" "$SESSION" "$C_RESET" "$C_BOLD" "${existing_hw:-unknown hardware}" "$C_RESET" >&2
+  printf '    Stop it with: %s stop -s %s\n' "$COLAB_BIN" "$SESSION" >&2
+  printf '    Or use another name: ./start.sh --session <name>\n' >&2
+  exit 1
 fi
 
 printf '\n'
