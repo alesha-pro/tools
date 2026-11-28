@@ -119,6 +119,30 @@ printf '  %s%-12s%s %s%s bpw%s\n' "$C_DIM" "Quant" "$C_RESET" "$C_CYAN" "$TIER" 
 printf '  %s%-12s%s %s\n' "$C_DIM" "Context" "$C_RESET" "$CTX"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Local Port" "$C_RESET" "$LOCAL_PORT"
 
+# Current terminal width in columns, read from the controlling tty so it also works inside command substitution and follows window resizes.
+term_cols() {
+  local size c
+  size="$(stty size 2>/dev/null </dev/tty)" || size=""
+  c="${size##* }"
+  case "$c" in ''|*[!0-9]*) c="${COLUMNS:-80}" ;; esac
+  printf '%s' "$c"
+}
+
+# Redraw a one-line status truncated to the terminal width. A line wider than the terminal soft-wraps, and '\r' then only returns to the start of the last physical row, so every frame would leave a stale row behind. The optional suffix (rendered dim) is dropped first when space runs out.
+status_line() {
+  local color="$1" frame="$2" text="$3" suffix="${4:-}" cols="${5:-80}"
+  # "  <frame> " prefix takes 4 columns; keep 1 spare so the cursor never lands in the last column.
+  local max=$((cols - 5))
+  [ "$max" -lt 1 ] && max=1
+  if [ -n "$suffix" ] && [ $(( ${#text} + 1 + ${#suffix} )) -gt "$max" ]; then
+    suffix=""
+  fi
+  [ "${#text}" -gt "$max" ] && text="${text:0:max}"
+  printf '\r\033[K  %s%s%s %s' "$color" "$frame" "$C_RESET" "$text"
+  [ -n "$suffix" ] && printf ' %s%s%s' "$C_DIM" "$suffix" "$C_RESET"
+  return 0
+}
+
 sleep_with_countdown() {
   local secs="$1"
   local attempt="$2"
@@ -129,8 +153,9 @@ sleep_with_countdown() {
   if [ "$LOCAL_IS_TTY" -eq 1 ]; then
     while [ "$rem" -gt 0 ]; do
       local f="${frames:$((idx % 10)):1}"
-      printf '\r  %s%s%s G4 busy (503). Next check (#%s) in %02ds... %s(Ctrl+C to stop)%s\033[K' \
-        "$C_YELLOW" "$f" "$C_RESET" "$attempt" "$rem" "$C_DIM" "$C_RESET"
+      status_line "$C_YELLOW" "$f" \
+        "$(printf 'G4 busy (503). Next check (#%s) in %02ds...' "$attempt" "$rem")" \
+        "(Ctrl+C to stop)" "$(term_cols)"
       sleep 1
       rem=$((rem - 1))
       idx=$((idx + 1))
@@ -245,6 +270,9 @@ SPEC_MIN_P="$4"
 TIER="$5"
 IS_TTY="${6:-0}"
 [ -n "${NO_COLOR:-}" ] && IS_TTY=0
+# The remote shell has no tty (script arrives on stdin), so the local terminal width is passed in.
+TERM_COLS="${7:-80}"
+case "$TERM_COLS" in ''|*[!0-9]*) TERM_COLS=80 ;; esac
 
 if [ "$IS_TTY" -eq 1 ]; then
   C_RESET=$'\033[0m'
@@ -272,6 +300,20 @@ trap 'cleanup_line; exit 130' INT TERM
 fmt_duration() {
   local s="${1:-0}"
   printf '%02d:%02d' $((s / 60)) $((s % 60))
+}
+
+# Same as the local status_line: keep spinner lines narrower than the terminal so '\r' redraws in place instead of stacking wrapped rows.
+status_line() {
+  local color="$1" frame="$2" text="$3" suffix="${4:-}" cols="${5:-80}"
+  local max=$((cols - 5))
+  [ "$max" -lt 1 ] && max=1
+  if [ -n "$suffix" ] && [ $(( ${#text} + 1 + ${#suffix} )) -gt "$max" ]; then
+    suffix=""
+  fi
+  [ "${#text}" -gt "$max" ] && text="${text:0:max}"
+  printf '\r\033[K  %s%s%s %s' "$color" "$frame" "$C_RESET" "$text"
+  [ -n "$suffix" ] && printf ' %s%s%s' "$C_DIM" "$suffix" "$C_RESET"
+  return 0
 }
 
 step_header() {
@@ -308,10 +350,7 @@ run_with_spinner() {
   if [ "$IS_TTY" -eq 1 ]; then
     while kill -0 "$pid" 2>/dev/null; do
       local elapsed=$((SECONDS - t0))
-      printf '\r\033[K  %s%s%s %s %s%s%s' \
-        "$C_CYAN" "${frames[$idx]}" "$C_RESET" \
-        "$label" \
-        "$C_DIM" "$(fmt_duration "$elapsed")" "$C_RESET"
+      status_line "$C_CYAN" "${frames[$idx]}" "$label" "$(fmt_duration "$elapsed")" "$TERM_COLS"
       idx=$(( (idx + 1) % ${#frames[@]} ))
       sleep 0.15
     done
@@ -544,9 +583,7 @@ while true; do
     fi
   fi
   if [ "$IS_TTY" -eq 1 ]; then
-    printf '\r\033[K  %s%s%s Loading model into VRAM... %s%s%s' \
-      "$C_CYAN" "${frames[$idx]}" "$C_RESET" \
-      "$C_DIM" "$(fmt_duration "$elapsed")" "$C_RESET"
+    status_line "$C_CYAN" "${frames[$idx]}" "Loading model into VRAM..." "$(fmt_duration "$elapsed")" "$TERM_COLS"
     idx=$(( (idx + 1) % ${#frames[@]} ))
     sleep 0.2
   else
@@ -580,7 +617,7 @@ run_remote_provision() {
       -o ServerAliveCountMax=6 \
       -o ConnectTimeout=25 \
       root@colab \
-      "bash -s -- $(printf '%q ' "$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY")" \
+      "bash -s -- $(printf '%q ' "$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY" "$(term_cols)")" \
       < "$REMOTE_SCRIPT_FILE" || rc=$?
 
     if [ "$rc" -eq 0 ]; then
