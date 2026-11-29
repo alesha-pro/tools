@@ -6,7 +6,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
+. "$SCRIPT_DIR/lib.sh"; resolve_colab || true
 
 SESSION="glm53"
 LOCAL_PORT="18100"

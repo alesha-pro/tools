@@ -15,7 +15,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
+. "$SCRIPT_DIR/lib.sh"; resolve_colab || true
 KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 
 TIER="2.51"
@@ -57,10 +57,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if ! command -v "$COLAB_BIN" >/dev/null 2>&1 && [ ! -x "$COLAB_BIN" ]; then
-  echo "[start] Error: colab CLI not found at '$COLAB_BIN'." >&2
-  echo "[start] Install google-colab-cli or set COLAB_BIN=/path/to/colab." >&2
-  exit 1
+if ! resolve_colab; then
+  echo "[start] colab CLI not found - running first-time setup..." >&2
+  "$SCRIPT_DIR/setup.sh" || exit 1
+  resolve_colab || { echo "[start] colab CLI still not found." >&2; exit 1; }
 fi
 
 case "$TIER" in
@@ -224,7 +224,12 @@ create_g4_session() {
 
 # Quota guard: refuse to allocate a billable VM when the balance is too low.
 if [ ! -d "$(dirname "$KEY")" ]; then mkdir -p "$(dirname "$KEY")"; fi
-bal_out="$("$COLAB_BIN" usage 2>&1 || true)"
+bal_out="$("$COLAB_BIN" usage </dev/null 2>&1 || true)"
+if ! printf '%s' "$bal_out" | grep -qi "balance"; then
+  echo "[start] Colab CLI is not authenticated - running setup..." >&2
+  "$SCRIPT_DIR/setup.sh" --auth-only || exit 1
+  bal_out="$("$COLAB_BIN" usage </dev/null 2>&1 || true)"
+fi
 bal="$(printf '%s\n' "$bal_out" | sed -nE 's/.*[Bb]alance:[[:space:]]*([0-9.]+).*/\1/p' | head -n1)"
 if [ -n "$bal" ] && awk -v b="$bal" -v m="$MIN_CU" 'BEGIN{exit !(b < m)}'; then
   echo "[start] Balance ${bal} CU is below the ${MIN_CU} CU minimum. Use --force to override." >&2

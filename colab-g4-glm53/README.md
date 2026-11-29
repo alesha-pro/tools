@@ -28,6 +28,32 @@ If you do not have an `ed25519` key at `~/.ssh/id_ed25519_colab`, `start.sh` / `
 
 ---
 
+## Easiest start (new users)
+
+```bash
+git clone https://github.com/alesha-pro/tools.git
+cd tools/colab-g4-glm53
+./glm53.sh
+```
+
+`glm53.sh` is a guided menu: it installs and signs in the Colab CLI if needed, lets you pick quality, context length and an auto-stop limit, shows the estimated Compute Unit cost, optionally configures your coding agent, then starts the server. The menu also reconnects the tunnel and stops billing.
+
+- **`./setup.sh`**: installs `google-colab-cli` (via `uv`, `pipx` or `pip --user`) and runs the Google sign-in. `start.sh` calls it automatically if `colab` is missing or not signed in, so a fresh machine no longer fails with "colab CLI not found". `colab` is found on `PATH` or in `~/.local/bin`.
+- **Quota guards**: `start.sh` refuses to allocate below 15 CU (`COLAB_MIN_CU`, `--force` overrides) and auto-stops the VM after 6 h (`--max-hours N`, `0` disables).
+- **`./connect-agent.sh`**: wires a coding agent to the endpoint.
+
+```bash
+./connect-agent.sh --agent claude-code --tier 2.51   # creates ~/.local/bin/claude-glm53
+./connect-agent.sh --agent opencode                  # ~/.config/opencode/opencode.json (--scope project for ./opencode.json)
+./connect-agent.sh --agent codex                     # ~/.codex/config.toml, then: codex --profile glm53
+./connect-agent.sh --agent env                       # ./glm53.env to source
+./connect-agent.sh --agent all --dry-run             # preview, writes nothing
+```
+
+Existing config is backed up to `*.bak` and edited idempotently. Run `./tests/test.sh` for offline tests (mock `colab`, no credits used).
+
+---
+
 ## Quick start
 
 ```bash
