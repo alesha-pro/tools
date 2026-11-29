@@ -59,14 +59,17 @@ Run `./start.sh --list-models` to see the presets:
 
 | Preset | Model | Size |
 |---|---|---|
-| `gpt-oss-20b` | OpenAI gpt-oss 20B | about 12 GB |
-| `gpt-oss-120b` | OpenAI gpt-oss 120B | about 63 GB |
-| `qwen3-coder-30b` | Qwen3-Coder 30B-A3B Instruct | about 18 GB |
+| `qwen3-next-80b` | Qwen3-Next 80B-A3B Instruct | about 48 GB |
+| `qwen3-next-80b-thinking` | Qwen3-Next 80B-A3B Thinking | about 48 GB |
+| `deepseek-r1-32b` | DeepSeek-R1 Distill Qwen 32B | about 20 GB |
+| `deepseek-r1-qwen3-8b` | DeepSeek-R1-0528 Qwen3 8B | about 5 GB |
+
+The full DeepSeek V3.1 and R1 models (671B) do not fit on one G4. Use the distilled DeepSeek models.
 
 ```bash
-./start.sh --model gpt-oss-20b                      # preset
+./start.sh --model qwen3-next-80b                   # preset
 ./start.sh --hf unsloth/Qwen3-8B-GGUF:Q4_K_M        # custom model
-./start.sh --model qwen3-coder-30b --ctx 65536      # change the context length
+./start.sh --model deepseek-r1-32b --ctx 32768      # change the context length
 ```
 
 To add a preset, create `models/<id>.conf` with three lines: `DESC`, `SPEC` (`user/repo[:quant]`), and `CTX`.
@@ -86,7 +89,7 @@ To add a preset, create `models/<id>.conf` with three lines: `DESC`, `SPEC` (`us
 
 ```bash
 ./connect-agent.sh --agent claude-code --tier 2.51        # creates ~/.local/bin/claude-colab
-./connect-agent.sh --agent opencode --model gpt-oss-20b   # ~/.config/opencode/opencode.json
+./connect-agent.sh --agent opencode --model qwen3-next-80b   # ~/.config/opencode/opencode.json
 ./connect-agent.sh --agent codex                          # ~/.codex/config.toml, then: codex --profile colab-g4
 ./connect-agent.sh --agent env                            # creates ./colab.env to source
 ./connect-agent.sh --agent all --dry-run                  # shows the plan, writes nothing

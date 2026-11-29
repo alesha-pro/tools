@@ -58,9 +58,9 @@ while [ $# -gt 0 ]; do
       HF_SPEC="$2"; MODEL_ID="custom"; shift 2
       ;;
     --list-models)
-      echo "glm53            GLM-5.3-Flash Uncensored via Project Maya (tiers 2.51|3.05|4.05) [default]"
+      echo "glm53                    GLM-5.3-Flash Uncensored via Project Maya (tiers 2.51|3.05|4.05) [default]"
       for f in "$SCRIPT_DIR"/models/*.conf; do
-        [ -f "$f" ] || continue; ( . "$f"; printf '%-16s %s\n' "$(basename "$f" .conf)" "$DESC" )
+        [ -f "$f" ] || continue; ( . "$f"; printf '%-24s %s\n' "$(basename "$f" .conf)" "$DESC" )
       done
       echo "--hf user/repo[:quant]   any GGUF model on Hugging Face (llama.cpp runtime)"
       exit 0

@@ -26,17 +26,19 @@ start_flow() {
   resolve_colab || "$SCRIPT_DIR/setup.sh" || return
   echo "${B}1) Pick a model${R}"
   echo "  1) GLM-5.3-Flash Uncensored (Project Maya, fastest, ~102 tok/s)"
-  echo "  2) gpt-oss-20b        (small, quick first test)"
-  echo "  3) gpt-oss-120b       (large general/coding)"
-  echo "  4) qwen3-coder-30b    (coding agents)"
-  echo "  5) Custom Hugging Face GGUF (user/repo[:quant])"
+  echo "  2) Qwen3-Next 80B-A3B Instruct   (fast MoE, general/coding)"
+  echo "  3) Qwen3-Next 80B-A3B Thinking   (reasoning)"
+  echo "  4) DeepSeek-R1 Distill 32B       (reasoning)"
+  echo "  5) DeepSeek-R1-0528 Qwen3 8B     (small, quick first test)"
+  echo "  6) Custom Hugging Face GGUF (user/repo[:quant])"
   ask "Choice" 1
   MODEL_ID=glm53; HF=""; TIER=2.51; CTX=131072; MODEL_ARGS=()
   case "$REPLY" in
-    2) MODEL_ID=gpt-oss-20b ;;
-    3) MODEL_ID=gpt-oss-120b ;;
-    4) MODEL_ID=qwen3-coder-30b ;;
-    5) ask "Hugging Face repo" "unsloth/Qwen3-8B-GGUF:Q4_K_M"; HF="$REPLY"; MODEL_ID=custom ;;
+    2) MODEL_ID=qwen3-next-80b ;;
+    3) MODEL_ID=qwen3-next-80b-thinking ;;
+    4) MODEL_ID=deepseek-r1-32b ;;
+    5) MODEL_ID=deepseek-r1-qwen3-8b ;;
+    6) ask "Hugging Face repo" "unsloth/Qwen3-8B-GGUF:Q4_K_M"; HF="$REPLY"; MODEL_ID=custom ;;
   esac
   if [ "$MODEL_ID" = glm53 ]; then
     echo "${B}   Quality${R}: 1) 2.51 bpw fastest  2) 3.05 bpw balanced  3) 4.05 bpw best (slow start)"
@@ -81,7 +83,7 @@ while true; do
   case "$REPLY" in
     1) start_flow ;;
     2) "$SCRIPT_DIR/tunnel.sh" glm53 18100 ;;
-    3) ask "Model name (e.g. gpt-oss-20b, or GLM tier 2.51)" 2.51
+    3) ask "Model name (e.g. qwen3-next-80b, or GLM tier 2.51)" 2.51
        case "$REPLY" in 2.51|3.05|4.05) "$SCRIPT_DIR/connect-agent.sh" --tier "$REPLY" ;; *) "$SCRIPT_DIR/connect-agent.sh" --model "$REPLY" ;; esac ;;
     4) "$SCRIPT_DIR/stop.sh" ;;
     5) "$SCRIPT_DIR/setup.sh" ;;

@@ -45,10 +45,10 @@ ok "setup detects sign-in" "$D/setup.sh 2>&1 | grep -q 'Already signed in'"
 ok "start refuses low balance" "MOCK_BAL=3 $D/start.sh 2>&1 | grep -q 'below the 15 CU minimum'"
 
 # multi-model
-ok "list-models shows registry" "$D/start.sh --list-models | grep -q gpt-oss-20b"
+ok "list-models shows registry" "$D/start.sh --list-models | grep -q qwen3-next-80b"
 ok "unknown model rejected" "$D/start.sh --model nope 2>&1 | grep -q 'Unknown model'"
-ok "agent --model name" "cd $T && $D/connect-agent.sh --agent env --model gpt-oss-20b >/dev/null && grep -q 'OPENAI_MODEL=\"gpt-oss-20b\"' $T/colab.env"
-ok "low balance blocks other model too" "MOCK_BAL=3 $D/start.sh --model gpt-oss-20b 2>&1 | grep -q 'below the 15 CU minimum'"
+ok "agent --model name" "cd $T && $D/connect-agent.sh --agent env --model qwen3-next-80b >/dev/null && grep -q 'OPENAI_MODEL=\"qwen3-next-80b\"' $T/colab.env"
+ok "low balance blocks other model too" "MOCK_BAL=3 $D/start.sh --model qwen3-next-80b 2>&1 | grep -q 'below the 15 CU minimum'"
 for f in "$D"/models/*.conf; do ok "preset $(basename "$f") has SPEC" "( . $f; [ -n \"\$SPEC\" ] && [ -n \"\$DESC\" ] )"; done
 ok "remote script syntax" "bash -n $D/remote-llamacpp.sh"
 

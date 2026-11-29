@@ -21,7 +21,7 @@ done
 
 case "$TIER" in 2.51|3.05|4.05) ;; *) echo "Bad tier: $TIER" >&2; exit 1 ;; esac
 MODEL="glm-5.3-flash-uncensored-${TIER}bpw"
-[ -n "$MODEL_OVERRIDE" ] && MODEL="$MODEL_OVERRIDE"   # e.g. gpt-oss-20b, qwen3-coder-30b
+[ -n "$MODEL_OVERRIDE" ] && MODEL="$MODEL_OVERRIDE"   # e.g. qwen3-next-80b, deepseek-r1-32b
 BASE="http://127.0.0.1:${PORT}"
 KEY="sk-local"
 
