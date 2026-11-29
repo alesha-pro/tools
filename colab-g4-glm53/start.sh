@@ -27,6 +27,7 @@ LOCAL_PORT="18100"
 SESSION="glm53"
 TUNNEL_MODE="fg"
 WAIT_FOR_GPU="1"
+GPU="G4"; GPU_SET=0                  # --gpu T4|L4|G4|H100|A100
 MAX_HOURS="${COLAB_MAX_HOURS:-6}"   # auto-stop watchdog (0 = disabled)
 MIN_CU="${COLAB_MIN_CU:-15}"        # refuse to start below this balance
 
@@ -64,6 +65,10 @@ while [ $# -gt 0 ]; do
       done
       echo "--hf user/repo[:quant]   any GGUF model on Hugging Face (llama.cpp runtime)"
       exit 0
+      ;;
+    --gpu)
+      [ $# -ge 2 ] || { echo "Missing value for --gpu" >&2; exit 1; }
+      GPU="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"; GPU_SET=1; shift 2
       ;;
     --force)        MIN_CU=0; shift ;;
     --bg)           TUNNEL_MODE="--bg"; shift ;;
@@ -183,7 +188,7 @@ sleep_with_countdown() {
   if [ "$LOCAL_IS_TTY" -eq 1 ]; then
     while [ "$rem" -gt 0 ]; do
       local f="${frames:$((idx % 10)):1}"
-      printf '\r  %s%s%s G4 busy (503). Next check (#%s) in %02ds... %s(Ctrl+C to stop)%s\033[K' \
+      printf '\r  %s%s%s GPU busy (503). Next check (#%s) in %02ds... %s(Ctrl+C to stop)%s\033[K' \
         "$C_YELLOW" "$f" "$C_RESET" "$attempt" "$rem" "$C_DIM" "$C_RESET"
       sleep 1
       rem=$((rem - 1))
@@ -191,7 +196,7 @@ sleep_with_countdown() {
     done
     printf '\r\033[K'
   else
-    printf '  G4 busy (503). Waiting %ss before retry #%s...\n' "$secs" "$attempt"
+    printf '  GPU busy (503). Waiting %ss before retry #%s...\n' "$secs" "$attempt"
     sleep "$secs"
   fi
 }
@@ -210,7 +215,7 @@ create_g4_session() {
     local out rc=0
     # NOTE: Never pass --high-mem for G4; G4 already allocates the full 176 GiB RAM / 48 vCPU shape.
     # Disable colab-cli's internal 4x retry burst so we control rate-limit-safe spacing ourselves.
-    out="$(COLAB_CLI_ASSIGN_RETRIES=0 "$COLAB_BIN" new -s "$SESSION" --gpu G4 2>&1)" || rc=$?
+    out="$(COLAB_CLI_ASSIGN_RETRIES=0 "$COLAB_BIN" new -s "$SESSION" --gpu "$GPU" 2>&1)" || rc=$?
 
     if [ "$rc" -eq 0 ] && ! grep -qiE "Error:|Traceback|Service Unavailable|Allocation refused|Backend rejected" <<<"$out"; then
       printf '  %s✓%s Colab G4 session %s%s%s allocated (attempt #%s)\n' \
@@ -234,8 +239,26 @@ create_g4_session() {
     # Retry only transient capacity / gateway / timeout errors (503/502/504/ReadTimeout)
     if [ "$WAIT_FOR_GPU" = "1" ] && grep -qiE "Service[[:space:]]*Unavailable|503|502|504|ReadTimeout|timed out|Temporary|capacity|Resource[[:space:]]*Exhausted" <<<"$clean_err"; then
       if [ "$max_attempts" -gt 0 ] && [ "$attempt" -ge "$max_attempts" ]; then
-        printf '\n  %s✗%s Reached COLAB_MAX_ATTEMPTS=%s without available G4.\n' "$C_YELLOW" "$C_RESET" "$max_attempts" >&2
+        printf '\n  %s✗%s Reached COLAB_MAX_ATTEMPTS=%s without available %s.\n' "$C_YELLOW" "$C_RESET" "$max_attempts" "$GPU" >&2
+        printf '  Try another GPU: ./start.sh --gpu T4|L4|A100|H100\n' >&2
         return 1
+      fi
+
+      # First busy answer: offer other GPUs (interactive shells only).
+      if [ "$attempt" -eq 1 ] && [ "$GPU_SET" = "0" ] && [ "$LOCAL_IS_TTY" -eq 1 ] && [ -t 0 ]; then
+        printf '\n  %s%s is busy.%s Choose another GPU, or keep waiting:\n' "$C_YELLOW" "$GPU" "$C_RESET" >&2
+        printf '    1) Keep waiting for %s\n    2) T4   (16 GB, cheapest)\n    3) L4   (24 GB)\n    4) A100 (40/80 GB)\n    5) H100 (80 GB)\n' "$GPU" >&2
+        printf '  Warning: a smaller GPU needs a smaller model. Large models may not run.\n' >&2
+        local pick=""
+        read -r -p "  Choice [1]: " pick || pick=""
+        case "$pick" in
+          2) GPU="T4" ;; 3) GPU="L4" ;; 4) GPU="A100" ;; 5) GPU="H100" ;;
+        esac
+        GPU_SET=1
+        if [ "$GPU" != "G4" ]; then
+          printf '  Switching to %s.\n' "$GPU"
+          continue
+        fi
       fi
 
       local delay

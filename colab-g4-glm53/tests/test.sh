@@ -9,6 +9,7 @@ cat > "$T/bin/colab" <<'M'
 #!/usr/bin/env bash
 case "$1" in
   usage) echo "Current balance: ${MOCK_BAL:-100} compute units"; echo "Usage rate: 0.00/hr" ;;
+  new) echo "$*" > "${MOCK_LOG:-/dev/null}"; echo "503 Service Unavailable"; exit 1 ;;
   status) echo "no active sessions"; exit 1 ;;
   *) echo "mock colab: $*" >&2; exit 1 ;;
 esac
@@ -57,6 +58,8 @@ ok "qwen preset passes disk guard (stops at balance)" "MOCK_BAL=3 $D/start.sh --
 ok "qwen preset passes -fit off" "( . $D/models/qwen3.8-flash-next.conf; [ \"\$EXTRA\" = '-fit off' ] )"
 
 # menu
+ok "--gpu is passed to colab new" "MOCK_LOG=$T/new.log COLAB_MAX_ATTEMPTS=1 $D/start.sh --gpu t4 --max-hours 0 >/dev/null 2>&1; grep -q -- '--gpu T4' $T/new.log"
+ok "busy GPU prints alternative GPUs" "COLAB_MAX_ATTEMPTS=1 $D/start.sh --max-hours 0 2>&1 | grep -q 'Try another GPU'"
 ok "menu quit" "echo 6 | $D/glm53.sh 2>&1 | grep -q 'Start the server'"
 ok "menu cancel start (no spend)" "printf '1\n1\n1\n1\n1\nn\n6\n' | $D/glm53.sh 2>&1 | grep -q 'Cancelled'"
 

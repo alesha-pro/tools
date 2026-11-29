@@ -83,6 +83,16 @@ To add a preset, create `models/<id>.conf` with `DESC`, `SPEC` (`user/repo[:quan
 - **Balance check:** `start.sh` refuses to start when your balance is below 15 CU. Set `COLAB_MIN_CU` to change the limit. Use `--force` to skip the check.
 - **Auto-stop:** a timer stops the VM after 6 hours. Use `--max-hours N` to change the time. Use `--max-hours 0` to turn the timer off. `stop.sh` cancels the timer.
 
+## When the G4 is busy
+
+Colab sometimes has no free G4 (error 503). In an interactive terminal, `start.sh` then shows a menu: keep waiting, or switch to T4, L4, A100 or H100. Choose a GPU in advance with `--gpu`:
+
+```bash
+./start.sh --gpu L4
+```
+
+Smaller GPUs have less VRAM. The large presets can fail on them, so pick a smaller model. Each GPU uses compute units at a different rate. Run `colab usage` to check your balance. In scripts (no terminal), `start.sh` keeps waiting. Set `COLAB_MAX_ATTEMPTS` to stop after N tries. The script then lists the other GPUs.
+
 ## Connect a coding agent
 
 `connect-agent.sh` writes the agent configuration for you.
