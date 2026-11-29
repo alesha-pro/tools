@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# One-command launcher: provisions Google Colab G4 (RTX PRO 6000 Blackwell 96 GB),
+# One-command launcher (GLM-5.3 via Project Maya, or any GGUF model via llama.cpp): provisions Google Colab G4 (RTX PRO 6000 Blackwell 96 GB),
 # builds Project Maya for sm_120, downloads & packs an abliterated GLM-5.3-Flash EXL3 quant
 # + DFlash2 drafter, starts the tuned OpenAI/Anthropic server on remote :8090,
 # and opens an SSH port-forward tunnel to http://127.0.0.1:<PORT>/v1.
 #
 # Usage:
-#   ./start.sh [2.51|3.05|4.05] [--ctx 131072|262144] [--port 18100] [--session glm53] [--bg] [--no-wait]
+#   ./start.sh [2.51|3.05|4.05 | --model ID | --hf user/repo[:quant] | --list-models] [--ctx 131072|262144] [--port 18100] [--session glm53] [--bg] [--no-wait] [--max-hours 6] [--force]
 #
 # Examples:
 #   ./start.sh                 # Default: 2.51bpw (~102 tok/s), 131K ctx, localhost:18100
@@ -15,22 +15,28 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
+. "$SCRIPT_DIR/lib.sh"; resolve_colab || true
 KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 
 TIER="2.51"
+MODEL_ID="glm53"      # glm53 (Project Maya) or a models/<id>.conf preset (llama.cpp)
+HF_SPEC=""            # custom llama.cpp model: user/repo[:quant]
 CTX="131072"
+CTX_SET=0
 LOCAL_PORT="18100"
 SESSION="glm53"
 TUNNEL_MODE="fg"
 WAIT_FOR_GPU="1"
+GPU="G4"; GPU_SET=0                  # --gpu T4|L4|G4|H100|A100
+MAX_HOURS="${COLAB_MAX_HOURS:-6}"   # auto-stop watchdog (0 = disabled)
+MIN_CU="${COLAB_MIN_CU:-15}"        # refuse to start below this balance
 
 while [ $# -gt 0 ]; do
   case "$1" in
     2.51|3.05|4.05) TIER="$1"; shift ;;
     --ctx)
       [ $# -ge 2 ] || { echo "Missing value for --ctx" >&2; exit 1; }
-      CTX="$2"; shift 2
+      CTX="$2"; CTX_SET=1; shift 2
       ;;
     --port)
       [ $# -ge 2 ] || { echo "Missing value for --port" >&2; exit 1; }
@@ -40,6 +46,31 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       SESSION="$2"; shift 2
       ;;
+    --max-hours)
+      [ $# -ge 2 ] || { echo "Missing value for --max-hours" >&2; exit 1; }
+      MAX_HOURS="$2"; shift 2
+      ;;
+    --model)
+      [ $# -ge 2 ] || { echo "Missing value for --model" >&2; exit 1; }
+      MODEL_ID="$2"; shift 2
+      ;;
+    --hf)
+      [ $# -ge 2 ] || { echo "Missing value for --hf" >&2; exit 1; }
+      HF_SPEC="$2"; MODEL_ID="custom"; shift 2
+      ;;
+    --list-models)
+      echo "glm53                    GLM-5.3-Flash Uncensored via Project Maya (tiers 2.51|3.05|4.05) [default]"
+      for f in "$SCRIPT_DIR"/models/*.conf; do
+        [ -f "$f" ] || continue; ( . "$f"; printf '%-24s %s\n' "$(basename "$f" .conf)" "$DESC" )
+      done
+      echo "--hf user/repo[:quant]   any GGUF model on Hugging Face (llama.cpp runtime)"
+      exit 0
+      ;;
+    --gpu)
+      [ $# -ge 2 ] || { echo "Missing value for --gpu" >&2; exit 1; }
+      GPU="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"; GPU_SET=1; shift 2
+      ;;
+    --force)        MIN_CU=0; shift ;;
     --bg)           TUNNEL_MODE="--bg"; shift ;;
     --no-wait)      WAIT_FOR_GPU="0"; shift ;;
     -h|--help)
@@ -50,13 +81,37 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if ! command -v "$COLAB_BIN" >/dev/null 2>&1 && [ ! -x "$COLAB_BIN" ]; then
-  echo "[start] Error: colab CLI not found at '$COLAB_BIN'." >&2
-  echo "[start] Install google-colab-cli or set COLAB_BIN=/path/to/colab." >&2
-  exit 1
+if ! resolve_colab; then
+  echo "[start] colab CLI not found - running first-time setup..." >&2
+  "$SCRIPT_DIR/setup.sh" || exit 1
+  resolve_colab || { echo "[start] colab CLI still not found." >&2; exit 1; }
+fi
+
+RUNTIME="maya"
+if [ "$MODEL_ID" != "glm53" ]; then
+  RUNTIME="llamacpp"
+  USER_CTX="$CTX"
+  if [ "$MODEL_ID" = "custom" ]; then
+    HF_REPO="$HF_SPEC"; MODEL_NAME="$(basename "${HF_SPEC%%:*}")"; CTX=32768
+  else
+    [ -f "$SCRIPT_DIR/models/$MODEL_ID.conf" ] || { echo "Unknown model '$MODEL_ID'. See ./start.sh --list-models" >&2; exit 1; }
+    . "$SCRIPT_DIR/models/$MODEL_ID.conf"
+    EXTRA=""; NEED_DISK_GB=0
+    . "$SCRIPT_DIR/models/$MODEL_ID.conf"
+    HF_REPO="$SPEC"; MODEL_NAME="$MODEL_ID"
+  fi
+  [ "$CTX_SET" -eq 1 ] && CTX="$USER_CTX"
+  # Disk guard: the Colab G4 /content disk holds about 236 GB. Stop before any billing starts.
+  if [ "${NEED_DISK_GB:-0}" -gt "${COLAB_DISK_GB:-236}" ] && [ "$MIN_CU" -ne 0 ]; then
+    echo "[start] '$MODEL_ID' needs about ${NEED_DISK_GB} GB of disk. The Colab G4 disk has about ${COLAB_DISK_GB:-236} GB." >&2
+    echo "[start] The download would fail after you pay for VM time. Use --force to try anyway." >&2
+    exit 1
+  fi
+  TIER="-"; MODEL_DIR=""; SPEC_MIN_P=""
 fi
 
 case "$TIER" in
+  -) ;;
   2.51)
     HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-2.51bpw-h6-exl3"
     MODEL_DIR="MikeRoz-2.51bpw-uncensored"
@@ -74,7 +129,7 @@ case "$TIER" in
     ;;
 esac
 
-MODEL_NAME="glm-5.3-flash-uncensored-${TIER}bpw"
+[ "$RUNTIME" = maya ] && MODEL_NAME="glm-5.3-flash-uncensored-${TIER}bpw"
 
 LOCAL_IS_TTY=0
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -110,12 +165,16 @@ fi
 
 printf '\n'
 printf '%s╭──────────────────────────────────────────────────────────────────────╮%s\n' "$C_CYAN" "$C_RESET"
-printf '%s│%s  %sGLM-5.3-Flash Uncensored · Colab G4 Launcher%s                        %s│%s\n' \
+printf '%s│%s  %sColab G4 Model Launcher%s                                             %s│%s\n' \
   "$C_CYAN" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_CYAN" "$C_RESET"
 printf '%s╰──────────────────────────────────────────────────────────────────────╯%s\n' "$C_CYAN" "$C_RESET"
 printf '  %s%-12s%s %s%s%s\n' "$C_DIM" "Session" "$C_RESET" "$C_BOLD" "$SESSION" "$C_RESET"
 printf '  %s%-12s%s %s\n' "$C_DIM" "GPU" "$C_RESET" "Colab G4 (RTX PRO 6000 Blackwell 96 GB)"
-printf '  %s%-12s%s %s%s bpw%s\n' "$C_DIM" "Quant" "$C_RESET" "$C_CYAN" "$TIER" "$C_RESET"
+if [ "$RUNTIME" = maya ]; then
+  printf '  %s%-12s%s %s%s bpw%s\n' "$C_DIM" "Quant" "$C_RESET" "$C_CYAN" "$TIER" "$C_RESET"
+else
+  printf '  %s%-12s%s %s%s (llama.cpp)%s\n' "$C_DIM" "Model" "$C_RESET" "$C_CYAN" "$HF_REPO" "$C_RESET"
+fi
 printf '  %s%-12s%s %s\n' "$C_DIM" "Context" "$C_RESET" "$CTX"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Local Port" "$C_RESET" "$LOCAL_PORT"
 
@@ -129,7 +188,7 @@ sleep_with_countdown() {
   if [ "$LOCAL_IS_TTY" -eq 1 ]; then
     while [ "$rem" -gt 0 ]; do
       local f="${frames:$((idx % 10)):1}"
-      printf '\r  %s%s%s G4 busy (503). Next check (#%s) in %02ds... %s(Ctrl+C to stop)%s\033[K' \
+      printf '\r  %s%s%s GPU busy (503). Next check (#%s) in %02ds... %s(Ctrl+C to stop)%s\033[K' \
         "$C_YELLOW" "$f" "$C_RESET" "$attempt" "$rem" "$C_DIM" "$C_RESET"
       sleep 1
       rem=$((rem - 1))
@@ -137,7 +196,7 @@ sleep_with_countdown() {
     done
     printf '\r\033[K'
   else
-    printf '  G4 busy (503). Waiting %ss before retry #%s...\n' "$secs" "$attempt"
+    printf '  GPU busy (503). Waiting %ss before retry #%s...\n' "$secs" "$attempt"
     sleep "$secs"
   fi
 }
@@ -156,7 +215,7 @@ create_g4_session() {
     local out rc=0
     # NOTE: Never pass --high-mem for G4; G4 already allocates the full 176 GiB RAM / 48 vCPU shape.
     # Disable colab-cli's internal 4x retry burst so we control rate-limit-safe spacing ourselves.
-    out="$(COLAB_CLI_ASSIGN_RETRIES=0 "$COLAB_BIN" new -s "$SESSION" --gpu G4 2>&1)" || rc=$?
+    out="$(COLAB_CLI_ASSIGN_RETRIES=0 "$COLAB_BIN" new -s "$SESSION" --gpu "$GPU" 2>&1)" || rc=$?
 
     if [ "$rc" -eq 0 ] && ! grep -qiE "Error:|Traceback|Service Unavailable|Allocation refused|Backend rejected" <<<"$out"; then
       printf '  %s✓%s Colab G4 session %s%s%s allocated (attempt #%s)\n' \
@@ -180,8 +239,26 @@ create_g4_session() {
     # Retry only transient capacity / gateway / timeout errors (503/502/504/ReadTimeout)
     if [ "$WAIT_FOR_GPU" = "1" ] && grep -qiE "Service[[:space:]]*Unavailable|503|502|504|ReadTimeout|timed out|Temporary|capacity|Resource[[:space:]]*Exhausted" <<<"$clean_err"; then
       if [ "$max_attempts" -gt 0 ] && [ "$attempt" -ge "$max_attempts" ]; then
-        printf '\n  %s✗%s Reached COLAB_MAX_ATTEMPTS=%s without available G4.\n' "$C_YELLOW" "$C_RESET" "$max_attempts" >&2
+        printf '\n  %s✗%s Reached COLAB_MAX_ATTEMPTS=%s without available %s.\n' "$C_YELLOW" "$C_RESET" "$max_attempts" "$GPU" >&2
+        printf '  Try another GPU: ./start.sh --gpu T4|L4|A100|H100\n' >&2
         return 1
+      fi
+
+      # First busy answer: offer other GPUs (interactive shells only).
+      if [ "$attempt" -eq 1 ] && [ "$GPU_SET" = "0" ] && [ "$LOCAL_IS_TTY" -eq 1 ] && [ -t 0 ]; then
+        printf '\n  %s%s is busy.%s Choose another GPU, or keep waiting:\n' "$C_YELLOW" "$GPU" "$C_RESET" >&2
+        printf '    1) Keep waiting for %s\n    2) T4   (16 GB, cheapest)\n    3) L4   (24 GB)\n    4) A100 (40/80 GB)\n    5) H100 (80 GB)\n' "$GPU" >&2
+        printf '  Warning: a smaller GPU needs a smaller model. Large models may not run.\n' >&2
+        local pick=""
+        read -r -p "  Choice [1]: " pick || pick=""
+        case "$pick" in
+          2) GPU="T4" ;; 3) GPU="L4" ;; 4) GPU="A100" ;; 5) GPU="H100" ;;
+        esac
+        GPU_SET=1
+        if [ "$GPU" != "G4" ]; then
+          printf '  Switching to %s.\n' "$GPU"
+          continue
+        fi
       fi
 
       local delay
@@ -215,6 +292,20 @@ create_g4_session() {
   done
 }
 
+# Quota guard: refuse to allocate a billable VM when the balance is too low.
+if [ ! -d "$(dirname "$KEY")" ]; then mkdir -p "$(dirname "$KEY")"; fi
+bal_out="$("$COLAB_BIN" usage </dev/null 2>&1 || true)"
+if ! printf '%s' "$bal_out" | grep -qi "balance"; then
+  echo "[start] Colab CLI is not authenticated - running setup..." >&2
+  "$SCRIPT_DIR/setup.sh" --auth-only || exit 1
+  bal_out="$("$COLAB_BIN" usage </dev/null 2>&1 || true)"
+fi
+bal="$(printf '%s\n' "$bal_out" | sed -nE 's/.*[Bb]alance:[[:space:]]*([0-9.]+).*/\1/p' | head -n1)"
+if [ -n "$bal" ] && awk -v b="$bal" -v m="$MIN_CU" 'BEGIN{exit !(b < m)}'; then
+  echo "[start] Balance ${bal} CU is below the ${MIN_CU} CU minimum. Use --force to override." >&2
+  exit 1
+fi
+
 session_rc=0
 session_check="$("$COLAB_BIN" status -s "$SESSION" 2>&1)" || session_rc=$?
 if [ "$session_rc" -ne 0 ] || grep -qiE "not found|no active sessions|does not exist" <<<"$session_check"; then
@@ -231,6 +322,22 @@ if usage_out="$("$COLAB_BIN" usage 2>&1)"; then
   while IFS= read -r line; do
     [ -n "$line" ] && printf '  %s%s%s\n' "$C_DIM" "$line" "$C_RESET"
   done <<< "$usage_out"
+fi
+
+if [ "$RUNTIME" = llamacpp ]; then
+  REMOTE_ARGS=("$HF_REPO" "$MODEL_NAME" "$CTX" "$LOCAL_IS_TTY" "${EXTRA:-}")
+else
+  REMOTE_ARGS=("$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY")
+fi
+
+# Auto-stop watchdog so a forgotten session cannot drain the quota.
+WDFILE="/tmp/colab-watchdog-${SESSION}.pid"
+if [ -f "$WDFILE" ]; then kill "$(cat "$WDFILE")" 2>/dev/null || true; rm -f "$WDFILE"; fi
+if [ "$MAX_HOURS" != "0" ]; then
+  wd_secs="$(awk -v h="$MAX_HOURS" 'BEGIN{printf "%d", h*3600}')"
+  nohup bash -c "sleep $wd_secs; '$COLAB_BIN' stop -s '$SESSION'" >/dev/null 2>&1 </dev/null &
+  echo $! > "$WDFILE"
+  printf '  %s%-12s%s %sh (auto-stop; --max-hours 0 disables)\n' "$C_DIM" "Watchdog" "$C_RESET" "$MAX_HOURS"
 fi
 
 REMOTE_SCRIPT_FILE="$(mktemp)"
@@ -564,6 +671,7 @@ if [ "$ready" -ne 1 ]; then
 fi
 step_ok "Model ready in $(fmt_duration "$((SECONDS - t0))")"
 REMOTE_EOF
+[ "$RUNTIME" = llamacpp ] && cp "$SCRIPT_DIR/remote-llamacpp.sh" "$REMOTE_SCRIPT_FILE"
 
 run_remote_provision() {
   local max_ssh_tries=4
@@ -580,7 +688,7 @@ run_remote_provision() {
       -o ServerAliveCountMax=6 \
       -o ConnectTimeout=25 \
       root@colab \
-      "bash -s -- $(printf '%q ' "$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY")" \
+      "bash -s -- $(printf '%q ' "${REMOTE_ARGS[@]}")" \
       < "$REMOTE_SCRIPT_FILE" || rc=$?
 
     if [ "$rc" -eq 0 ]; then

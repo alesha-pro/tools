@@ -45,7 +45,7 @@ done
 
 REMOTE_PORT="${REMOTE_PORT:-8090}"
 KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
-COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
+. "$SCRIPT_DIR/lib.sh"; resolve_colab || true
 PIDFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.pid"
 LOGFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.log"
 METAFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.env"

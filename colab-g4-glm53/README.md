@@ -28,6 +28,91 @@ If you do not have an `ed25519` key at `~/.ssh/id_ed25519_colab`, `start.sh` / `
 
 ---
 
+## Easiest start (new users)
+
+```bash
+git clone https://github.com/alesha-pro/tools.git
+cd tools/colab-g4-glm53
+./glm53.sh
+```
+
+The `glm53.sh` menu guides you through each step:
+
+1. It installs the Colab CLI and signs you in, if necessary.
+2. You pick a model, a context length, and an auto-stop limit.
+3. The menu shows the estimated cost in Compute Units (CU).
+4. It configures your coding agent, if you ask it to.
+5. It starts the server.
+
+The menu also reconnects the tunnel and stops billing.
+
+## Supported models
+
+The launcher supports two runtimes.
+
+| Runtime | Models | How to select |
+|---|---|---|
+| Project Maya | GLM-5.3-Flash Uncensored (default, fastest) | `./start.sh 2.51` (or `3.05`, `4.05`) |
+| llama.cpp | Any GGUF model on Hugging Face | `./start.sh --model ID` or `./start.sh --hf user/repo[:quant]` |
+
+Run `./start.sh --list-models` to see the presets:
+
+| Preset | Model | Download | Fits the G4? |
+|---|---|---|---|
+| `qwen3.8-flash-next` | Qwen3.8-Flash-Next Uncensored (Q4_K_M) | about 94 GB (62 GB in memory) | Yes |
+| `deepseek-v4.1-flash` | DeepSeek-V4.1-Flash-1017 Uncensored (Q2_K) | about 335 GB | No |
+
+The `deepseek-v4.1-flash` preset needs more disk than the 236 GB disk of the Colab G4. The smaller `IQ1_M` build is 250 GB and also does not fit. `start.sh` checks the disk need before it allocates a VM and stops with a message. Use `--force` to skip this check. The preset exists so that you can use it on a larger machine.
+
+The `qwen3.8-flash-next` preset needs a llama.cpp build that supports this model. The remote script builds the latest llama.cpp, which includes it. The preset passes `-fit off`, as the model card requires.
+
+```bash
+./start.sh --model qwen3.8-flash-next               # preset
+./start.sh --hf unsloth/Qwen3-8B-GGUF:Q4_K_M        # custom model
+./start.sh --model qwen3.8-flash-next --ctx 65536  # change the context length
+```
+
+To add a preset, create `models/<id>.conf` with `DESC`, `SPEC` (`user/repo[:quant]`), and `CTX`. You can also set `EXTRA` (more `llama-server` flags) and `NEED_DISK_GB` (the disk check).
+
+> [!NOTE]
+> The llama.cpp runtime has no benchmark data yet. The speeds in this document apply only to GLM-5.3 on Project Maya. Tests of the llama.cpp path used a mock `colab` only. No live G4 run took place because Colab had no free G4.
+
+## First-time setup and safety
+
+- **`./setup.sh`** installs `google-colab-cli` with `uv`, `pipx`, or `pip --user`. Then it starts the Google sign-in. `start.sh` runs it automatically when `colab` is missing or you are not signed in. The scripts find `colab` on `PATH` or in `~/.local/bin`.
+- **Balance check:** `start.sh` refuses to start when your balance is below 15 CU. Set `COLAB_MIN_CU` to change the limit. Use `--force` to skip the check.
+- **Auto-stop:** a timer stops the VM after 6 hours. Use `--max-hours N` to change the time. Use `--max-hours 0` to turn the timer off. `stop.sh` cancels the timer.
+
+## When the G4 is busy
+
+Colab sometimes has no free G4 (error 503). In an interactive terminal, `start.sh` then shows a menu: keep waiting, or switch to T4, L4, A100 or H100. Choose a GPU in advance with `--gpu`:
+
+```bash
+./start.sh --gpu L4
+```
+
+Smaller GPUs have less VRAM. The large presets can fail on them, so pick a smaller model. Each GPU uses compute units at a different rate. Run `colab usage` to check your balance. In scripts (no terminal), `start.sh` keeps waiting. Set `COLAB_MAX_ATTEMPTS` to stop after N tries. The script then lists the other GPUs.
+
+## Connect a coding agent
+
+`connect-agent.sh` writes the agent configuration for you.
+
+```bash
+./connect-agent.sh --agent claude-code --tier 2.51        # creates ~/.local/bin/claude-colab
+./connect-agent.sh --agent opencode --model qwen3.8-flash-next   # ~/.config/opencode/opencode.json
+./connect-agent.sh --agent codex                          # ~/.codex/config.toml, then: codex --profile colab-g4
+./connect-agent.sh --agent env                            # creates ./colab.env to source
+./connect-agent.sh --agent all --dry-run                  # shows the plan, writes nothing
+```
+
+Use `--tier` for GLM-5.3 and `--model NAME` for other models. Add `--scope project` to write `./opencode.json` instead of the user file. The script saves a backup (`*.bak`) of each file it changes. You can run it again safely.
+
+## Tests
+
+Run `./tests/test.sh`. The tests use a mock `colab` and a temporary home folder. They use no credits and need no GPU.
+
+---
+
 ## Quick start
 
 ```bash
