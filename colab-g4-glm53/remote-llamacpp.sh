@@ -1,6 +1,6 @@
-# Runs on the Colab VM (sent over SSH by start.sh). Args: SPEC ALIAS CTX IS_TTY
+# Runs on the Colab VM (sent over SSH by start.sh). Args: SPEC ALIAS CTX IS_TTY [EXTRA llama-server args]
 set -euo pipefail
-SPEC="$1"; ALIAS="$2"; CTX="$3"; IS_TTY="${4:-0}"
+SPEC="$1"; ALIAS="$2"; CTX="$3"; IS_TTY="${4:-0}"; EXTRA="${5:-}"
 export PATH="/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 step() { printf '\n[%s/4] %s\n' "$1" "$2"; }
 
@@ -27,7 +27,7 @@ pkill -f llama-server 2>/dev/null || true
 sleep 1
 HF_XET_HIGH_PERFORMANCE=1 nohup /content/llama.cpp/build/bin/llama-server \
   -hf "$SPEC" --alias "$ALIAS" -c "$CTX" -ngl 99 --jinja \
-  --host 127.0.0.1 --port 8090 </dev/null >/content/llama-server.log 2>&1 &
+  $EXTRA --host 127.0.0.1 --port 8090 </dev/null >/content/llama-server.log 2>&1 &
 pid=$!
 
 step 4 "Waiting for the model to load (download can take several minutes)"

@@ -45,12 +45,16 @@ ok "setup detects sign-in" "$D/setup.sh 2>&1 | grep -q 'Already signed in'"
 ok "start refuses low balance" "MOCK_BAL=3 $D/start.sh 2>&1 | grep -q 'below the 15 CU minimum'"
 
 # multi-model
-ok "list-models shows registry" "$D/start.sh --list-models | grep -q qwen3-next-80b"
+ok "list-models shows registry" "$D/start.sh --list-models | grep -q qwen3.8-flash-next"
 ok "unknown model rejected" "$D/start.sh --model nope 2>&1 | grep -q 'Unknown model'"
-ok "agent --model name" "cd $T && $D/connect-agent.sh --agent env --model qwen3-next-80b >/dev/null && grep -q 'OPENAI_MODEL=\"qwen3-next-80b\"' $T/colab.env"
-ok "low balance blocks other model too" "MOCK_BAL=3 $D/start.sh --model qwen3-next-80b 2>&1 | grep -q 'below the 15 CU minimum'"
+ok "agent --model name" "cd $T && $D/connect-agent.sh --agent env --model qwen3.8-flash-next >/dev/null && grep -q 'OPENAI_MODEL=\"qwen3.8-flash-next\"' $T/colab.env"
+ok "low balance blocks other model too" "MOCK_BAL=3 $D/start.sh --model qwen3.8-flash-next 2>&1 | grep -q 'below the 15 CU minimum'"
 for f in "$D"/models/*.conf; do ok "preset $(basename "$f") has SPEC" "( . $f; [ -n \"\$SPEC\" ] && [ -n \"\$DESC\" ] )"; done
 ok "remote script syntax" "bash -n $D/remote-llamacpp.sh"
+
+ok "deepseek preset blocked by disk guard before billing" "MOCK_BAL=100 $D/start.sh --model deepseek-v4.1-flash 2>&1 | grep -q 'needs about 335 GB'"
+ok "qwen preset passes disk guard (stops at balance)" "MOCK_BAL=3 $D/start.sh --model qwen3.8-flash-next 2>&1 | grep -q 'below the 15 CU minimum'"
+ok "qwen preset passes -fit off" "( . $D/models/qwen3.8-flash-next.conf; [ \"\$EXTRA\" = '-fit off' ] )"
 
 # menu
 ok "menu quit" "echo 6 | $D/glm53.sh 2>&1 | grep -q 'Start the server'"

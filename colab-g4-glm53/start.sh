@@ -91,9 +91,17 @@ if [ "$MODEL_ID" != "glm53" ]; then
   else
     [ -f "$SCRIPT_DIR/models/$MODEL_ID.conf" ] || { echo "Unknown model '$MODEL_ID'. See ./start.sh --list-models" >&2; exit 1; }
     . "$SCRIPT_DIR/models/$MODEL_ID.conf"
+    EXTRA=""; NEED_DISK_GB=0
+    . "$SCRIPT_DIR/models/$MODEL_ID.conf"
     HF_REPO="$SPEC"; MODEL_NAME="$MODEL_ID"
   fi
   [ "$CTX_SET" -eq 1 ] && CTX="$USER_CTX"
+  # Disk guard: the Colab G4 /content disk holds about 236 GB. Stop before any billing starts.
+  if [ "${NEED_DISK_GB:-0}" -gt "${COLAB_DISK_GB:-236}" ] && [ "$MIN_CU" -ne 0 ]; then
+    echo "[start] '$MODEL_ID' needs about ${NEED_DISK_GB} GB of disk. The Colab G4 disk has about ${COLAB_DISK_GB:-236} GB." >&2
+    echo "[start] The download would fail after you pay for VM time. Use --force to try anyway." >&2
+    exit 1
+  fi
   TIER="-"; MODEL_DIR=""; SPEC_MIN_P=""
 fi
 
@@ -294,7 +302,7 @@ if usage_out="$("$COLAB_BIN" usage 2>&1)"; then
 fi
 
 if [ "$RUNTIME" = llamacpp ]; then
-  REMOTE_ARGS=("$HF_REPO" "$MODEL_NAME" "$CTX" "$LOCAL_IS_TTY")
+  REMOTE_ARGS=("$HF_REPO" "$MODEL_NAME" "$CTX" "$LOCAL_IS_TTY" "${EXTRA:-}")
 else
   REMOTE_ARGS=("$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY")
 fi

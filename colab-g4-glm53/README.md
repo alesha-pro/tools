@@ -57,22 +57,22 @@ The launcher supports two runtimes.
 
 Run `./start.sh --list-models` to see the presets:
 
-| Preset | Model | Size |
-|---|---|---|
-| `qwen3-next-80b` | Qwen3-Next 80B-A3B Instruct | about 48 GB |
-| `qwen3-next-80b-thinking` | Qwen3-Next 80B-A3B Thinking | about 48 GB |
-| `deepseek-r1-32b` | DeepSeek-R1 Distill Qwen 32B | about 20 GB |
-| `deepseek-r1-qwen3-8b` | DeepSeek-R1-0528 Qwen3 8B | about 5 GB |
+| Preset | Model | Download | Fits the G4? |
+|---|---|---|---|
+| `qwen3.8-flash-next` | Qwen3.8-Flash-Next Uncensored (Q4_K_M) | about 94 GB (62 GB in memory) | Yes |
+| `deepseek-v4.1-flash` | DeepSeek-V4.1-Flash-1017 Uncensored (Q2_K) | about 335 GB | No |
 
-The full DeepSeek V3.1 and R1 models (671B) do not fit on one G4. Use the distilled DeepSeek models.
+The `deepseek-v4.1-flash` preset needs more disk than the 236 GB disk of the Colab G4. The smaller `IQ1_M` build is 250 GB and also does not fit. `start.sh` checks the disk need before it allocates a VM and stops with a message. Use `--force` to skip this check. The preset exists so that you can use it on a larger machine.
+
+The `qwen3.8-flash-next` preset needs a llama.cpp build that supports this model. The remote script builds the latest llama.cpp, which includes it. The preset passes `-fit off`, as the model card requires.
 
 ```bash
-./start.sh --model qwen3-next-80b                   # preset
+./start.sh --model qwen3.8-flash-next               # preset
 ./start.sh --hf unsloth/Qwen3-8B-GGUF:Q4_K_M        # custom model
-./start.sh --model deepseek-r1-32b --ctx 32768      # change the context length
+./start.sh --model qwen3.8-flash-next --ctx 65536  # change the context length
 ```
 
-To add a preset, create `models/<id>.conf` with three lines: `DESC`, `SPEC` (`user/repo[:quant]`), and `CTX`.
+To add a preset, create `models/<id>.conf` with `DESC`, `SPEC` (`user/repo[:quant]`), and `CTX`. You can also set `EXTRA` (more `llama-server` flags) and `NEED_DISK_GB` (the disk check).
 
 > [!NOTE]
 > The llama.cpp runtime has no benchmark data yet. The speeds in this document apply only to GLM-5.3 on Project Maya. Tests of the llama.cpp path used a mock `colab` only. No live G4 run took place because Colab had no free G4.
@@ -89,7 +89,7 @@ To add a preset, create `models/<id>.conf` with three lines: `DESC`, `SPEC` (`us
 
 ```bash
 ./connect-agent.sh --agent claude-code --tier 2.51        # creates ~/.local/bin/claude-colab
-./connect-agent.sh --agent opencode --model qwen3-next-80b   # ~/.config/opencode/opencode.json
+./connect-agent.sh --agent opencode --model qwen3.8-flash-next   # ~/.config/opencode/opencode.json
 ./connect-agent.sh --agent codex                          # ~/.codex/config.toml, then: codex --profile colab-g4
 ./connect-agent.sh --agent env                            # creates ./colab.env to source
 ./connect-agent.sh --agent all --dry-run                  # shows the plan, writes nothing
