@@ -26,16 +26,16 @@ ok "resolve_colab finds mock" ". $D/lib.sh; resolve_colab && [ \"\$COLAB_BIN\" =
 # connect-agent
 cd "$T"
 "$D/connect-agent.sh" --agent all --tier 3.05 --port 19000 >/dev/null
-ok "opencode json valid + model" "python3 -c \"import json;c=json.load(open('$HOME/.config/opencode/opencode.json'));assert c['model']=='glm53/glm-5.3-flash-uncensored-3.05bpw';assert c['provider']['glm53']['options']['baseURL']=='http://127.0.0.1:19000/v1'\""
-ok "claude launcher" "grep -q 'ANTHROPIC_BASE_URL=\"http://127.0.0.1:19000\"' $HOME/.local/bin/claude-glm53 && [ -x $HOME/.local/bin/claude-glm53 ]"
-ok "codex profile" "grep -q 'profiles.glm53' $HOME/.codex/config.toml"
-ok "env file" "grep -q OPENAI_MODEL $T/glm53.env"
+ok "opencode json valid + model" "python3 -c \"import json;c=json.load(open('$HOME/.config/opencode/opencode.json'));assert c['model']=='colab-g4/glm-5.3-flash-uncensored-3.05bpw';assert c['provider']['colab-g4']['options']['baseURL']=='http://127.0.0.1:19000/v1'\""
+ok "claude launcher" "grep -q 'ANTHROPIC_BASE_URL=\"http://127.0.0.1:19000\"' $HOME/.local/bin/claude-colab && [ -x $HOME/.local/bin/claude-colab ]"
+ok "codex profile" "grep -q 'profiles.colab-g4' $HOME/.codex/config.toml"
+ok "env file" "grep -q OPENAI_MODEL $T/colab.env"
 "$D/connect-agent.sh" --agent codex --tier 2.51 >/dev/null
-ok "codex idempotent (1 block, new model)" "[ \$(grep -c 'model_providers.glm53' $HOME/.codex/config.toml) -eq 1 ] && grep -q '2.51bpw' $HOME/.codex/config.toml"
+ok "codex idempotent (1 block, new model)" "[ \$(grep -c 'model_providers.colab-g4' $HOME/.codex/config.toml) -eq 1 ] && grep -q '2.51bpw' $HOME/.codex/config.toml"
 echo '{"theme":"x"}' > "$HOME/.config/opencode/opencode.json"
 "$D/connect-agent.sh" --agent opencode >/dev/null
 ok "opencode merge keeps keys + backup" "python3 -c \"import json;assert json.load(open('$HOME/.config/opencode/opencode.json'))['theme']=='x'\" && [ -f $HOME/.config/opencode/opencode.json.bak ]"
-ok "dry-run writes nothing" "rm -f $T/glm53.env; $D/connect-agent.sh --agent env --dry-run >/dev/null; [ ! -f $T/glm53.env ]"
+ok "dry-run writes nothing" "rm -f $T/colab.env; $D/connect-agent.sh --agent env --dry-run >/dev/null; [ ! -f $T/colab.env ]"
 ok "bad tier rejected" "! $D/connect-agent.sh --agent env --tier 9 >/dev/null 2>&1"
 
 # setup (already signed in)
@@ -43,6 +43,14 @@ ok "setup detects sign-in" "$D/setup.sh 2>&1 | grep -q 'Already signed in'"
 
 # quota guard blocks low balance before any allocation
 ok "start refuses low balance" "MOCK_BAL=3 $D/start.sh 2>&1 | grep -q 'below the 15 CU minimum'"
+
+# multi-model
+ok "list-models shows registry" "$D/start.sh --list-models | grep -q gpt-oss-20b"
+ok "unknown model rejected" "$D/start.sh --model nope 2>&1 | grep -q 'Unknown model'"
+ok "agent --model name" "cd $T && $D/connect-agent.sh --agent env --model gpt-oss-20b >/dev/null && grep -q 'OPENAI_MODEL=\"gpt-oss-20b\"' $T/colab.env"
+ok "low balance blocks other model too" "MOCK_BAL=3 $D/start.sh --model gpt-oss-20b 2>&1 | grep -q 'below the 15 CU minimum'"
+for f in "$D"/models/*.conf; do ok "preset $(basename "$f") has SPEC" "( . $f; [ -n \"\$SPEC\" ] && [ -n \"\$DESC\" ] )"; done
+ok "remote script syntax" "bash -n $D/remote-llamacpp.sh"
 
 # menu
 ok "menu quit" "echo 6 | $D/glm53.sh 2>&1 | grep -q 'Start the server'"

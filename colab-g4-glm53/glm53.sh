@@ -18,22 +18,40 @@ balance() {
 }
 
 header() {
-  printf '\n%s== GLM-5.3-Flash on Colab G4 ==%s\n' "$C$B" "$R"
+  printf '\n%s== Colab G4 model launcher ==%s\n' "$C$B" "$R"
   printf '%sColab CLI:%s %s   %sBalance:%s %s\n\n' "$D" "$R" "$(resolve_colab && echo "$COLAB_BIN" || echo "not installed")" "$D" "$R" "$(balance)"
 }
 
 start_flow() {
   resolve_colab || "$SCRIPT_DIR/setup.sh" || return
-  echo "${B}1) Pick a model quality${R}"
-  echo "  1) Fastest      2.51 bpw  ~102 tok/s  (recommended)"
-  echo "  2) Balanced     3.05 bpw  ~90 tok/s"
-  echo "  3) Best quality 4.05 bpw  ~72 tok/s  (slow start, ~20 min)"
+  echo "${B}1) Pick a model${R}"
+  echo "  1) GLM-5.3-Flash Uncensored (Project Maya, fastest, ~102 tok/s)"
+  echo "  2) gpt-oss-20b        (small, quick first test)"
+  echo "  3) gpt-oss-120b       (large general/coding)"
+  echo "  4) qwen3-coder-30b    (coding agents)"
+  echo "  5) Custom Hugging Face GGUF (user/repo[:quant])"
   ask "Choice" 1
-  case "$REPLY" in 2) TIER=3.05 ;; 3) TIER=4.05 ;; *) TIER=2.51 ;; esac
-  echo "${B}2) Context length${R}"
-  echo "  1) 131K (faster)   2) 262K (long documents)"
-  ask "Choice" 1
-  case "$REPLY" in 2) CTX=262144 ;; *) CTX=131072 ;; esac
+  MODEL_ID=glm53; HF=""; TIER=2.51; CTX=131072; MODEL_ARGS=()
+  case "$REPLY" in
+    2) MODEL_ID=gpt-oss-20b ;;
+    3) MODEL_ID=gpt-oss-120b ;;
+    4) MODEL_ID=qwen3-coder-30b ;;
+    5) ask "Hugging Face repo" "unsloth/Qwen3-8B-GGUF:Q4_K_M"; HF="$REPLY"; MODEL_ID=custom ;;
+  esac
+  if [ "$MODEL_ID" = glm53 ]; then
+    echo "${B}   Quality${R}: 1) 2.51 bpw fastest  2) 3.05 bpw balanced  3) 4.05 bpw best (slow start)"
+    ask "Choice" 1
+    case "$REPLY" in 2) TIER=3.05 ;; 3) TIER=4.05 ;; esac
+    MODEL_ARGS=("$TIER")
+    echo "${B}2) Context length${R}: 1) 131K (faster)  2) 262K"
+    ask "Choice" 1
+    case "$REPLY" in 2) CTX=262144 ;; esac
+    MODEL_ARGS+=(--ctx "$CTX"); AGENT_MODEL=(--tier "$TIER")
+  elif [ "$MODEL_ID" = custom ]; then
+    MODEL_ARGS=(--hf "$HF"); AGENT_MODEL=(--model "$(basename "${HF%%:*}")")
+  else
+    MODEL_ARGS=(--model "$MODEL_ID"); AGENT_MODEL=(--model "$MODEL_ID")
+  fi
   echo "${B}3) Safety limit${R} - the VM stops itself after N hours."
   ask "Hours (0 = no limit)" 2; HOURS="$REPLY"
   case "$HOURS" in ''|*[!0-9.]*) HOURS=2 ;; esac
@@ -43,12 +61,12 @@ start_flow() {
   ask "Choice" 1
   case "$REPLY" in 2) AGENT=claude-code ;; 3) AGENT=opencode ;; 4) AGENT=codex ;; 5) AGENT=all ;; *) AGENT="" ;; esac
   echo
-  printf '%sSummary:%s %s bpw, ctx %s, auto-stop %sh (up to ~%s CU of your %s)\n' "$B" "$R" "$TIER" "$CTX" "$HOURS" "$COST" "$(balance)"
+  printf '%sSummary:%s %s, ctx %s, auto-stop %sh (up to ~%s CU of your %s)\n' "$B" "$R" "$MODEL_ID" "$CTX" "$HOURS" "$COST" "$(balance)"
   ask "Start now? (y/n)" y
   case "$REPLY" in y|Y|yes) ;; *) echo "Cancelled."; return ;; esac
-  [ -n "$AGENT" ] && "$SCRIPT_DIR/connect-agent.sh" --agent "$AGENT" --tier "$TIER"
+  [ -n "$AGENT" ] && "$SCRIPT_DIR/connect-agent.sh" --agent "$AGENT" "${AGENT_MODEL[@]}"
   echo "${Y}Remember: run ./stop.sh (menu option 4) when done.${R}"
-  exec "$SCRIPT_DIR/start.sh" "$TIER" --ctx "$CTX" --max-hours "$HOURS"
+  exec "$SCRIPT_DIR/start.sh" "${MODEL_ARGS[@]}" --max-hours "$HOURS"
 }
 
 while true; do
@@ -63,7 +81,8 @@ while true; do
   case "$REPLY" in
     1) start_flow ;;
     2) "$SCRIPT_DIR/tunnel.sh" glm53 18100 ;;
-    3) ask "Quant tier" 2.51; "$SCRIPT_DIR/connect-agent.sh" --tier "$REPLY" ;;
+    3) ask "Model name (e.g. gpt-oss-20b, or GLM tier 2.51)" 2.51
+       case "$REPLY" in 2.51|3.05|4.05) "$SCRIPT_DIR/connect-agent.sh" --tier "$REPLY" ;; *) "$SCRIPT_DIR/connect-agent.sh" --model "$REPLY" ;; esac ;;
     4) "$SCRIPT_DIR/stop.sh" ;;
     5) "$SCRIPT_DIR/setup.sh" ;;
     6|q|Q) exit 0 ;;

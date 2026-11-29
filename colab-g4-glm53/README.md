@@ -36,21 +36,67 @@ cd tools/colab-g4-glm53
 ./glm53.sh
 ```
 
-`glm53.sh` is a guided menu: it installs and signs in the Colab CLI if needed, lets you pick quality, context length and an auto-stop limit, shows the estimated Compute Unit cost, optionally configures your coding agent, then starts the server. The menu also reconnects the tunnel and stops billing.
+The `glm53.sh` menu guides you through each step:
 
-- **`./setup.sh`**: installs `google-colab-cli` (via `uv`, `pipx` or `pip --user`) and runs the Google sign-in. `start.sh` calls it automatically if `colab` is missing or not signed in, so a fresh machine no longer fails with "colab CLI not found". `colab` is found on `PATH` or in `~/.local/bin`.
-- **Quota guards**: `start.sh` refuses to allocate below 15 CU (`COLAB_MIN_CU`, `--force` overrides) and auto-stops the VM after 6 h (`--max-hours N`, `0` disables).
-- **`./connect-agent.sh`**: wires a coding agent to the endpoint.
+1. It installs the Colab CLI and signs you in, if necessary.
+2. You pick a model, a context length, and an auto-stop limit.
+3. The menu shows the estimated cost in Compute Units (CU).
+4. It configures your coding agent, if you ask it to.
+5. It starts the server.
+
+The menu also reconnects the tunnel and stops billing.
+
+## Supported models
+
+The launcher supports two runtimes.
+
+| Runtime | Models | How to select |
+|---|---|---|
+| Project Maya | GLM-5.3-Flash Uncensored (default, fastest) | `./start.sh 2.51` (or `3.05`, `4.05`) |
+| llama.cpp | Any GGUF model on Hugging Face | `./start.sh --model ID` or `./start.sh --hf user/repo[:quant]` |
+
+Run `./start.sh --list-models` to see the presets:
+
+| Preset | Model | Size |
+|---|---|---|
+| `gpt-oss-20b` | OpenAI gpt-oss 20B | about 12 GB |
+| `gpt-oss-120b` | OpenAI gpt-oss 120B | about 63 GB |
+| `qwen3-coder-30b` | Qwen3-Coder 30B-A3B Instruct | about 18 GB |
 
 ```bash
-./connect-agent.sh --agent claude-code --tier 2.51   # creates ~/.local/bin/claude-glm53
-./connect-agent.sh --agent opencode                  # ~/.config/opencode/opencode.json (--scope project for ./opencode.json)
-./connect-agent.sh --agent codex                     # ~/.codex/config.toml, then: codex --profile glm53
-./connect-agent.sh --agent env                       # ./glm53.env to source
-./connect-agent.sh --agent all --dry-run             # preview, writes nothing
+./start.sh --model gpt-oss-20b                      # preset
+./start.sh --hf unsloth/Qwen3-8B-GGUF:Q4_K_M        # custom model
+./start.sh --model qwen3-coder-30b --ctx 65536      # change the context length
 ```
 
-Existing config is backed up to `*.bak` and edited idempotently. Run `./tests/test.sh` for offline tests (mock `colab`, no credits used).
+To add a preset, create `models/<id>.conf` with three lines: `DESC`, `SPEC` (`user/repo[:quant]`), and `CTX`.
+
+> [!NOTE]
+> The llama.cpp runtime has no benchmark data yet. The speeds in this document apply only to GLM-5.3 on Project Maya. Tests of the llama.cpp path used a mock `colab` only. No live G4 run took place because Colab had no free G4.
+
+## First-time setup and safety
+
+- **`./setup.sh`** installs `google-colab-cli` with `uv`, `pipx`, or `pip --user`. Then it starts the Google sign-in. `start.sh` runs it automatically when `colab` is missing or you are not signed in. The scripts find `colab` on `PATH` or in `~/.local/bin`.
+- **Balance check:** `start.sh` refuses to start when your balance is below 15 CU. Set `COLAB_MIN_CU` to change the limit. Use `--force` to skip the check.
+- **Auto-stop:** a timer stops the VM after 6 hours. Use `--max-hours N` to change the time. Use `--max-hours 0` to turn the timer off. `stop.sh` cancels the timer.
+
+## Connect a coding agent
+
+`connect-agent.sh` writes the agent configuration for you.
+
+```bash
+./connect-agent.sh --agent claude-code --tier 2.51        # creates ~/.local/bin/claude-colab
+./connect-agent.sh --agent opencode --model gpt-oss-20b   # ~/.config/opencode/opencode.json
+./connect-agent.sh --agent codex                          # ~/.codex/config.toml, then: codex --profile colab-g4
+./connect-agent.sh --agent env                            # creates ./colab.env to source
+./connect-agent.sh --agent all --dry-run                  # shows the plan, writes nothing
+```
+
+Use `--tier` for GLM-5.3 and `--model NAME` for other models. Add `--scope project` to write `./opencode.json` instead of the user file. The script saves a backup (`*.bak`) of each file it changes. You can run it again safely.
+
+## Tests
+
+Run `./tests/test.sh`. The tests use a mock `colab` and a temporary home folder. They use no credits and need no GPU.
 
 ---
 

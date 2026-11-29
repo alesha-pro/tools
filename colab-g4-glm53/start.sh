@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# One-command launcher: provisions Google Colab G4 (RTX PRO 6000 Blackwell 96 GB),
+# One-command launcher (GLM-5.3 via Project Maya, or any GGUF model via llama.cpp): provisions Google Colab G4 (RTX PRO 6000 Blackwell 96 GB),
 # builds Project Maya for sm_120, downloads & packs an abliterated GLM-5.3-Flash EXL3 quant
 # + DFlash2 drafter, starts the tuned OpenAI/Anthropic server on remote :8090,
 # and opens an SSH port-forward tunnel to http://127.0.0.1:<PORT>/v1.
 #
 # Usage:
-#   ./start.sh [2.51|3.05|4.05] [--ctx 131072|262144] [--port 18100] [--session glm53] [--bg] [--no-wait] [--max-hours 6] [--force]
+#   ./start.sh [2.51|3.05|4.05 | --model ID | --hf user/repo[:quant] | --list-models] [--ctx 131072|262144] [--port 18100] [--session glm53] [--bg] [--no-wait] [--max-hours 6] [--force]
 #
 # Examples:
 #   ./start.sh                 # Default: 2.51bpw (~102 tok/s), 131K ctx, localhost:18100
@@ -19,7 +19,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 
 TIER="2.51"
+MODEL_ID="glm53"      # glm53 (Project Maya) or a models/<id>.conf preset (llama.cpp)
+HF_SPEC=""            # custom llama.cpp model: user/repo[:quant]
 CTX="131072"
+CTX_SET=0
 LOCAL_PORT="18100"
 SESSION="glm53"
 TUNNEL_MODE="fg"
@@ -32,7 +35,7 @@ while [ $# -gt 0 ]; do
     2.51|3.05|4.05) TIER="$1"; shift ;;
     --ctx)
       [ $# -ge 2 ] || { echo "Missing value for --ctx" >&2; exit 1; }
-      CTX="$2"; shift 2
+      CTX="$2"; CTX_SET=1; shift 2
       ;;
     --port)
       [ $# -ge 2 ] || { echo "Missing value for --port" >&2; exit 1; }
@@ -45,6 +48,22 @@ while [ $# -gt 0 ]; do
     --max-hours)
       [ $# -ge 2 ] || { echo "Missing value for --max-hours" >&2; exit 1; }
       MAX_HOURS="$2"; shift 2
+      ;;
+    --model)
+      [ $# -ge 2 ] || { echo "Missing value for --model" >&2; exit 1; }
+      MODEL_ID="$2"; shift 2
+      ;;
+    --hf)
+      [ $# -ge 2 ] || { echo "Missing value for --hf" >&2; exit 1; }
+      HF_SPEC="$2"; MODEL_ID="custom"; shift 2
+      ;;
+    --list-models)
+      echo "glm53            GLM-5.3-Flash Uncensored via Project Maya (tiers 2.51|3.05|4.05) [default]"
+      for f in "$SCRIPT_DIR"/models/*.conf; do
+        [ -f "$f" ] || continue; ( . "$f"; printf '%-16s %s\n' "$(basename "$f" .conf)" "$DESC" )
+      done
+      echo "--hf user/repo[:quant]   any GGUF model on Hugging Face (llama.cpp runtime)"
+      exit 0
       ;;
     --force)        MIN_CU=0; shift ;;
     --bg)           TUNNEL_MODE="--bg"; shift ;;
@@ -63,7 +82,23 @@ if ! resolve_colab; then
   resolve_colab || { echo "[start] colab CLI still not found." >&2; exit 1; }
 fi
 
+RUNTIME="maya"
+if [ "$MODEL_ID" != "glm53" ]; then
+  RUNTIME="llamacpp"
+  USER_CTX="$CTX"
+  if [ "$MODEL_ID" = "custom" ]; then
+    HF_REPO="$HF_SPEC"; MODEL_NAME="$(basename "${HF_SPEC%%:*}")"; CTX=32768
+  else
+    [ -f "$SCRIPT_DIR/models/$MODEL_ID.conf" ] || { echo "Unknown model '$MODEL_ID'. See ./start.sh --list-models" >&2; exit 1; }
+    . "$SCRIPT_DIR/models/$MODEL_ID.conf"
+    HF_REPO="$SPEC"; MODEL_NAME="$MODEL_ID"
+  fi
+  [ "$CTX_SET" -eq 1 ] && CTX="$USER_CTX"
+  TIER="-"; MODEL_DIR=""; SPEC_MIN_P=""
+fi
+
 case "$TIER" in
+  -) ;;
   2.51)
     HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-2.51bpw-h6-exl3"
     MODEL_DIR="MikeRoz-2.51bpw-uncensored"
@@ -81,7 +116,7 @@ case "$TIER" in
     ;;
 esac
 
-MODEL_NAME="glm-5.3-flash-uncensored-${TIER}bpw"
+[ "$RUNTIME" = maya ] && MODEL_NAME="glm-5.3-flash-uncensored-${TIER}bpw"
 
 LOCAL_IS_TTY=0
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -117,12 +152,16 @@ fi
 
 printf '\n'
 printf '%s╭──────────────────────────────────────────────────────────────────────╮%s\n' "$C_CYAN" "$C_RESET"
-printf '%s│%s  %sGLM-5.3-Flash Uncensored · Colab G4 Launcher%s                        %s│%s\n' \
+printf '%s│%s  %sColab G4 Model Launcher%s                                             %s│%s\n' \
   "$C_CYAN" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_CYAN" "$C_RESET"
 printf '%s╰──────────────────────────────────────────────────────────────────────╯%s\n' "$C_CYAN" "$C_RESET"
 printf '  %s%-12s%s %s%s%s\n' "$C_DIM" "Session" "$C_RESET" "$C_BOLD" "$SESSION" "$C_RESET"
 printf '  %s%-12s%s %s\n' "$C_DIM" "GPU" "$C_RESET" "Colab G4 (RTX PRO 6000 Blackwell 96 GB)"
-printf '  %s%-12s%s %s%s bpw%s\n' "$C_DIM" "Quant" "$C_RESET" "$C_CYAN" "$TIER" "$C_RESET"
+if [ "$RUNTIME" = maya ]; then
+  printf '  %s%-12s%s %s%s bpw%s\n' "$C_DIM" "Quant" "$C_RESET" "$C_CYAN" "$TIER" "$C_RESET"
+else
+  printf '  %s%-12s%s %s%s (llama.cpp)%s\n' "$C_DIM" "Model" "$C_RESET" "$C_CYAN" "$HF_REPO" "$C_RESET"
+fi
 printf '  %s%-12s%s %s\n' "$C_DIM" "Context" "$C_RESET" "$CTX"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Local Port" "$C_RESET" "$LOCAL_PORT"
 
@@ -252,6 +291,12 @@ if usage_out="$("$COLAB_BIN" usage 2>&1)"; then
   while IFS= read -r line; do
     [ -n "$line" ] && printf '  %s%s%s\n' "$C_DIM" "$line" "$C_RESET"
   done <<< "$usage_out"
+fi
+
+if [ "$RUNTIME" = llamacpp ]; then
+  REMOTE_ARGS=("$HF_REPO" "$MODEL_NAME" "$CTX" "$LOCAL_IS_TTY")
+else
+  REMOTE_ARGS=("$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY")
 fi
 
 # Auto-stop watchdog so a forgotten session cannot drain the quota.
@@ -595,6 +640,7 @@ if [ "$ready" -ne 1 ]; then
 fi
 step_ok "Model ready in $(fmt_duration "$((SECONDS - t0))")"
 REMOTE_EOF
+[ "$RUNTIME" = llamacpp ] && cp "$SCRIPT_DIR/remote-llamacpp.sh" "$REMOTE_SCRIPT_FILE"
 
 run_remote_provision() {
   local max_ssh_tries=4
@@ -611,7 +657,7 @@ run_remote_provision() {
       -o ServerAliveCountMax=6 \
       -o ConnectTimeout=25 \
       root@colab \
-      "bash -s -- $(printf '%q ' "$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$LOCAL_IS_TTY")" \
+      "bash -s -- $(printf '%q ' "${REMOTE_ARGS[@]}")" \
       < "$REMOTE_SCRIPT_FILE" || rc=$?
 
     if [ "$rc" -eq 0 ]; then
