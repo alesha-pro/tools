@@ -5,7 +5,7 @@
 # and opens an SSH port-forward tunnel to http://127.0.0.1:<PORT>/v1.
 #
 # Usage:
-#   ./start.sh [2.51|3.05|4.05] [--ctx 131072|262144] [--port 18100] [--session glm53] [--bg] [--no-wait]
+#   ./start.sh [2.51|3.05|4.05] [--ctx 131072|262144] [--port 18100] [--session glm53] [--bg] [--no-wait] [--max-hours 6] [--force]
 #
 # Examples:
 #   ./start.sh                 # Default: 2.51bpw (~102 tok/s), 131K ctx, localhost:18100
@@ -24,6 +24,8 @@ LOCAL_PORT="18100"
 SESSION="glm53"
 TUNNEL_MODE="fg"
 WAIT_FOR_GPU="1"
+MAX_HOURS="${COLAB_MAX_HOURS:-6}"   # auto-stop watchdog (0 = disabled)
+MIN_CU="${COLAB_MIN_CU:-15}"        # refuse to start below this balance
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,6 +42,11 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       SESSION="$2"; shift 2
       ;;
+    --max-hours)
+      [ $# -ge 2 ] || { echo "Missing value for --max-hours" >&2; exit 1; }
+      MAX_HOURS="$2"; shift 2
+      ;;
+    --force)        MIN_CU=0; shift ;;
     --bg)           TUNNEL_MODE="--bg"; shift ;;
     --no-wait)      WAIT_FOR_GPU="0"; shift ;;
     -h|--help)
@@ -215,6 +222,15 @@ create_g4_session() {
   done
 }
 
+# Quota guard: refuse to allocate a billable VM when the balance is too low.
+if [ ! -d "$(dirname "$KEY")" ]; then mkdir -p "$(dirname "$KEY")"; fi
+bal_out="$("$COLAB_BIN" usage 2>&1 || true)"
+bal="$(printf '%s\n' "$bal_out" | sed -nE 's/.*[Bb]alance:[[:space:]]*([0-9.]+).*/\1/p' | head -n1)"
+if [ -n "$bal" ] && awk -v b="$bal" -v m="$MIN_CU" 'BEGIN{exit !(b < m)}'; then
+  echo "[start] Balance ${bal} CU is below the ${MIN_CU} CU minimum. Use --force to override." >&2
+  exit 1
+fi
+
 session_rc=0
 session_check="$("$COLAB_BIN" status -s "$SESSION" 2>&1)" || session_rc=$?
 if [ "$session_rc" -ne 0 ] || grep -qiE "not found|no active sessions|does not exist" <<<"$session_check"; then
@@ -231,6 +247,16 @@ if usage_out="$("$COLAB_BIN" usage 2>&1)"; then
   while IFS= read -r line; do
     [ -n "$line" ] && printf '  %s%s%s\n' "$C_DIM" "$line" "$C_RESET"
   done <<< "$usage_out"
+fi
+
+# Auto-stop watchdog so a forgotten session cannot drain the quota.
+WDFILE="/tmp/colab-watchdog-${SESSION}.pid"
+if [ -f "$WDFILE" ]; then kill "$(cat "$WDFILE")" 2>/dev/null || true; rm -f "$WDFILE"; fi
+if [ "$MAX_HOURS" != "0" ]; then
+  wd_secs="$(awk -v h="$MAX_HOURS" 'BEGIN{printf "%d", h*3600}')"
+  nohup bash -c "sleep $wd_secs; '$COLAB_BIN' stop -s '$SESSION'" >/dev/null 2>&1 </dev/null &
+  echo $! > "$WDFILE"
+  printf '  %s%-12s%s %sh (auto-stop; --max-hours 0 disables)\n' "$C_DIM" "Watchdog" "$C_RESET" "$MAX_HOURS"
 fi
 
 REMOTE_SCRIPT_FILE="$(mktemp)"

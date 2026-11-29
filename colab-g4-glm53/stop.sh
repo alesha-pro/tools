@@ -53,6 +53,8 @@ if [ -f "$PIDFILE" ]; then
   rm -f "$PIDFILE"
 fi
 rm -f "$METAFILE"
+WDFILE="/tmp/colab-watchdog-${SESSION}.pid"
+if [ -f "$WDFILE" ]; then kill "$(cat "$WDFILE")" 2>/dev/null || true; rm -f "$WDFILE"; fi
 
 # Kill any lingering ssh port-forward for this local port
 pkill -f "127.0.0.1:${LOCAL_PORT}:127.0.0.1:" 2>/dev/null || true
